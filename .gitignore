@@ -1,0 +1,19 @@
+# Dependências e builds
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Variáveis de ambiente e segredos (dev e prd)
+.env
+.env.local
+.env.dev
+.env.prd
+!.env.example
+!.env.dev.example
+!.env.prd.example
+
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
