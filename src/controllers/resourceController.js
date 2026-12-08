@@ -26,6 +26,26 @@ async function getAccounts(req, res) {
   }
 }
 
+async function getAccount(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await resourceService.getAccountById(userId, Number(req.params.id));
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function getAccountBalance(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await resourceService.getAccountBalance(userId, Number(req.params.id));
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 async function postAccount(req, res) {
   try {
     const userId = resolveUserId(req);
@@ -40,6 +60,16 @@ async function patchAccount(req, res) {
   try {
     const userId = resolveUserId(req);
     const data = await resourceService.updateAccount(userId, Number(req.params.id), req.body);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function deleteAccount(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await resourceService.deleteAccount(userId, Number(req.params.id));
     return res.json(data);
   } catch (err) {
     return handleError(res, err);
@@ -96,13 +126,38 @@ async function postCategory(req, res) {
   }
 }
 
+async function patchCategory(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await resourceService.updateCategory(userId, Number(req.params.id), req.body);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function deleteCategory(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await resourceService.deleteCategory(userId, Number(req.params.id));
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 module.exports = {
   getAccounts,
+  getAccount,
+  getAccountBalance,
   postAccount,
   patchAccount,
+  deleteAccount,
   getCreditCards,
   postCreditCard,
   patchCreditCard,
   getCategories,
   postCategory,
+  patchCategory,
+  deleteCategory,
 };

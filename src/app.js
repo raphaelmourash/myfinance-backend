@@ -3,6 +3,7 @@ const cors = require('cors');
 const transactionRoutes = require('./routes/transactionRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const resourceRoutes = require('./routes/resourceRoutes');
+const reportRoutes = require('./routes/reportRoutes');
 
 const app = express();
 
@@ -15,6 +16,7 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/transactions', transactionRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/reports', reportRoutes);
 app.use('/api', resourceRoutes);
 
 app.use((req, res) => {
