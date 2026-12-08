@@ -138,3 +138,27 @@ module.exports = {
   deleteRecurringRule,
   postGenerateRecurring,
 };
+
+async function pauseRecurringRule(req, res) {
+  try {
+    const data = await recurringRuleService.setRuleActive(req.userId, req.params.id, false);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function resumeRecurringRule(req, res) {
+  try {
+    const data = await recurringRuleService.setRuleActive(req.userId, req.params.id, true);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+module.exports = {
+  ...module.exports,
+  pauseRecurringRule,
+  resumeRecurringRule,
+};
