@@ -1,87 +1,64 @@
-const { Transaction } = require('../models');
-const { createTransaction, cancelTransaction } = require('../services/transactionService');
+﻿const transactionService = require('../services/transactionService');
 
 function resolveUserId(req) {
-  return Number(req.user?.id || req.headers['x-user-id'] || req.body?.userId);
+  const raw = req.headers['x-user-id'] || req.body?.userId || req.query?.userId;
+  const userId = Number(raw);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    const err = new Error('userId válido é obrigatório (via x-user-id, query ou body).');
+    err.statusCode = 400;
+    throw err;
+  }
+  return userId;
 }
 
-async function store(req, res, next) {
+function handleError(res, err) {
+  const status = err.statusCode || 500;
+  return res.status(status).json({ error: err.message || 'Erro interno do servidor.' });
+}
+
+async function getTransactions(req, res) {
   try {
     const userId = resolveUserId(req);
-    const created = await createTransaction({
-      ...req.body,
-      userId,
-    });
-    return res.status(201).json(created);
+    const data = await transactionService.listTransactions(userId, req.query);
+    return res.json(data);
   } catch (err) {
-    if (err.statusCode) {
-      return res.status(err.statusCode).json({ error: err.message });
-    }
-    return next(err);
+    return handleError(res, err);
   }
 }
 
-async function index(req, res, next) {
-  try {
-    const userId = resolveUserId(req) || Number(req.query.userId);
-    if (!userId) {
-      return res.status(400).json({ error: 'userId é obrigatório para listar lançamentos.' });
-    }
-
-    const where = { userId };
-    if (req.query.type) where.type = req.query.type;
-    if (req.query.status) where.status = req.query.status;
-    if (req.query.accountId) where.accountId = Number(req.query.accountId);
-    if (req.query.creditCardId) where.creditCardId = Number(req.query.creditCardId);
-
-    const rows = await Transaction.findAll({
-      where,
-      order: [
-        ['transactionDate', 'DESC'],
-        ['id', 'DESC'],
-      ],
-    });
-    return res.json(rows);
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function show(req, res, next) {
-  try {
-    const userId = resolveUserId(req) || Number(req.query.userId);
-    const tx = await Transaction.findByPk(Number(req.params.id));
-    if (!tx) {
-      return res.status(404).json({ error: 'Lançamento não encontrado.' });
-    }
-    if (userId && tx.userId !== userId) {
-      return res.status(403).json({ error: 'Lançamento não pertence ao usuário.' });
-    }
-    return res.json(tx);
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function cancel(req, res, next) {
+async function getTransaction(req, res) {
   try {
     const userId = resolveUserId(req);
-    if (!userId) {
-      return res.status(400).json({ error: 'userId é obrigatório para cancelar lançamento.' });
-    }
-    const updated = await cancelTransaction(Number(req.params.id), userId);
-    return res.json(updated);
+    const data = await transactionService.getTransactionById(Number(req.params.id), userId);
+    return res.json(data);
   } catch (err) {
-    if (err.statusCode) {
-      return res.status(err.statusCode).json({ error: err.message });
-    }
-    return next(err);
+    return handleError(res, err);
+  }
+}
+
+async function postTransaction(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await transactionService.createTransaction({ ...req.body, userId });
+    return res.status(201).json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function patchCancelTransaction(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await transactionService.cancelTransaction(Number(req.params.id), userId);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
   }
 }
 
 module.exports = {
-  store,
-  index,
-  show,
-  cancel,
+  getTransactions,
+  getTransaction,
+  postTransaction,
+  patchCancelTransaction,
 };
