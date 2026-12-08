@@ -46,6 +46,7 @@ async function createRule(userId, payload) {
     description,
     frequency = 'monthly',
     nextRunDate,
+    endDate = null,
     active = true,
   } = payload;
 
@@ -70,6 +71,7 @@ async function createRule(userId, payload) {
     description: String(description).trim(),
     frequency,
     nextRunDate,
+    endDate,
     active: Boolean(active),
   });
 }
@@ -85,10 +87,15 @@ async function updateRule(userId, ruleId, payload) {
   if (payload.amount !== undefined) rule.amount = Number(payload.amount).toFixed(2);
   if (payload.frequency !== undefined) rule.frequency = payload.frequency;
   if (payload.nextRunDate !== undefined) rule.nextRunDate = payload.nextRunDate;
+  if (payload.endDate !== undefined) rule.endDate = payload.endDate;
   if (payload.active !== undefined) rule.active = Boolean(payload.active);
 
   await rule.save();
   return rule;
+}
+
+async function setRuleActive(userId, ruleId, active) {
+  return updateRule(userId, ruleId, { active: Boolean(active) });
 }
 
 async function deleteRule(userId, ruleId) {
@@ -101,8 +108,13 @@ async function deleteRule(userId, ruleId) {
 async function generateTransactionFromRule(userId, ruleId, overrides = {}) {
   const rule = await RecurringRule.findOne({ where: { id: ruleId, userId } });
   if (!rule) throw buildError('Regra de recorrência não encontrada.', 404);
+  if (!rule.active) throw buildError('Regra de recorrência está pausada.', 400);
 
   const txDate = overrides.transactionDate || rule.nextRunDate;
+  if (rule.endDate && txDate > rule.endDate) {
+    throw buildError('A data da ocorrência ultrapassou a data final (endDate) da recorrência.', 400);
+  }
+
   const tx = await transactionService.createTransaction({
     userId,
     categoryId: rule.categoryId,
@@ -116,7 +128,11 @@ async function generateTransactionFromRule(userId, ruleId, overrides = {}) {
     isRecurring: true,
   });
 
-  rule.nextRunDate = advanceDate(txDate, rule.frequency);
+  const nextDate = advanceDate(txDate, rule.frequency);
+  rule.nextRunDate = nextDate;
+  if (rule.endDate && nextDate > rule.endDate) {
+    rule.active = false;
+  }
   await rule.save();
 
   return {
@@ -129,6 +145,7 @@ module.exports = {
   listRules,
   createRule,
   updateRule,
+  setRuleActive,
   deleteRule,
   generateTransactionFromRule,
 };

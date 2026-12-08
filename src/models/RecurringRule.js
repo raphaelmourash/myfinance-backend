@@ -51,6 +51,11 @@ const RecurringRule = sequelize.define(
       field: 'next_run_date',
       allowNull: false,
     },
+    endDate: {
+      type: DataTypes.DATEONLY,
+      field: 'end_date',
+      allowNull: true,
+    },
     active: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
