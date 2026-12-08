@@ -46,6 +46,20 @@ async function postTransaction(req, res) {
   }
 }
 
+async function patchTransaction(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await transactionService.updateTransaction(
+      Number(req.params.id),
+      userId,
+      req.body
+    );
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 async function patchPayTransaction(req, res) {
   try {
     const userId = resolveUserId(req);
@@ -66,10 +80,22 @@ async function patchCancelTransaction(req, res) {
   }
 }
 
+async function deleteTransaction(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await transactionService.deleteTransaction(Number(req.params.id), userId);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 module.exports = {
   getTransactions,
   getTransaction,
   postTransaction,
+  patchTransaction,
   patchPayTransaction,
   patchCancelTransaction,
+  deleteTransaction,
 };
