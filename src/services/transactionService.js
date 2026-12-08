@@ -250,6 +250,64 @@ async function createTransaction(payload) {
   });
 }
 
+async function payTransaction(transactionId, userId) {
+  return sequelize.transaction(async (t) => {
+    const tx = await Transaction.findByPk(transactionId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    assertOwned(tx, userId, 'Lançamento');
+
+    if (tx.status === 'paid') {
+      const err = new Error('Lançamento já está pago.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    if (tx.status === 'cancelled') {
+      const err = new Error('Lançamento cancelado não pode ser pago.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const amountCents = toCents(tx.amount);
+
+    if (tx.type === 'income' && tx.accountId) {
+      const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (acc) await applyBalanceDelta(acc, amountCents, t);
+    } else if (tx.type === 'expense') {
+      if (tx.accountId) {
+        const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+        if (acc) await applyBalanceDelta(acc, -amountCents, t);
+      }
+      if (tx.creditCardId) {
+        const card = await CreditCard.findByPk(tx.creditCardId, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        if (card) await applyCardLimitDelta(card, -amountCents, t);
+      }
+    } else if (tx.type === 'transfer') {
+      if (tx.accountId) {
+        const src = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+        if (src) await applyBalanceDelta(src, -amountCents, t);
+      }
+      if (tx.destinationAccountId) {
+        const dst = await Account.findByPk(tx.destinationAccountId, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        if (dst) await applyBalanceDelta(dst, amountCents, t);
+      }
+    }
+
+    tx.status = 'paid';
+    await tx.save({ transaction: t });
+
+    return tx;
+  });
+}
+
 async function cancelTransaction(transactionId, userId) {
   return sequelize.transaction(async (t) => {
     const tx = await Transaction.findByPk(transactionId, {
@@ -380,6 +438,7 @@ async function getTransactionById(transactionId, userId) {
 
 module.exports = {
   createTransaction,
+  payTransaction,
   cancelTransaction,
   listTransactions,
   getTransactionById,

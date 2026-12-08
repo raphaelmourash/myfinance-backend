@@ -46,6 +46,16 @@ async function postTransaction(req, res) {
   }
 }
 
+async function patchPayTransaction(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    const data = await transactionService.payTransaction(Number(req.params.id), userId);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 async function patchCancelTransaction(req, res) {
   try {
     const userId = resolveUserId(req);
@@ -60,5 +70,6 @@ module.exports = {
   getTransactions,
   getTransaction,
   postTransaction,
+  patchPayTransaction,
   patchCancelTransaction,
 };
