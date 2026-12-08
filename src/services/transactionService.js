@@ -4,7 +4,9 @@ const { sequelize, Account, CreditCard, Category, Transaction } = require('../mo
 function toCents(value) {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) {
-    throw new Error('Valor monetário deve ser maior que zero.');
+    const err = new Error('Valor monetário deve ser maior que zero.');
+    err.statusCode = 400;
+    throw err;
   }
   return Math.round(num * 100);
 }
@@ -26,15 +28,50 @@ function assertOwned(record, userId, label) {
   }
 }
 
+function splitInstallmentsCents(totalCents, totalInstallments) {
+  const base = Math.floor(totalCents / totalInstallments);
+  const remainder = totalCents % totalInstallments;
+  const list = [];
+  for (let i = 1; i <= totalInstallments; i += 1) {
+    list.push(base + (i <= remainder ? 1 : 0));
+  }
+  return list;
+}
+
+function addMonthsToDateStr(dateStr, monthsToAdd) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr).trim());
+  if (!match) {
+    const err = new Error('transactionDate inválida. Use o formato YYYY-MM-DD.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1 + monthsToAdd;
+  const day = Number(match[3]);
+
+  const targetYear = year + Math.floor(monthIndex / 12);
+  const targetMonth = ((monthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(day, lastDayOfTargetMonth);
+
+  const mm = String(targetMonth + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${targetYear}-${mm}-${dd}`;
+}
+
 async function applyBalanceDelta(account, deltaCents, transaction) {
-  const currentCents = toCents(Math.abs(Number(account.currentBalance))) * (Number(account.currentBalance) < 0 ? -1 : 1);
+  const currentCents =
+    toCents(Math.abs(Number(account.currentBalance))) *
+    (Number(account.currentBalance) < 0 ? -1 : 1);
   const nextCents = currentCents + deltaCents;
   account.currentBalance = fromCents(nextCents);
   await account.save({ transaction });
 }
 
 async function applyCardLimitDelta(card, deltaCents, transaction) {
-  const availCents = toCents(Math.abs(Number(card.availableLimit))) * (Number(card.availableLimit) < 0 ? -1 : 1);
+  const availCents =
+    toCents(Math.abs(Number(card.availableLimit))) *
+    (Number(card.availableLimit) < 0 ? -1 : 1);
   const nextCents = availCents + deltaCents;
   card.availableLimit = fromCents(nextCents);
   await card.save({ transaction });
@@ -59,7 +96,9 @@ async function createTransaction(payload) {
   } = payload;
 
   if (!userId || !categoryId || !type || !description || !transactionDate) {
-    const err = new Error('Campos obrigatórios ausentes: userId, categoryId, type, description, transactionDate.');
+    const err = new Error(
+      'Campos obrigatórios ausentes: userId, categoryId, type, description, transactionDate.'
+    );
     err.statusCode = 400;
     throw err;
   }
@@ -72,6 +111,17 @@ async function createTransaction(payload) {
 
   if (!['pending', 'paid', 'cancelled'].includes(status)) {
     const err = new Error('Status inválido. Use: pending, paid ou cancelled.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const installmentsCount =
+    totalInstallments !== null && totalInstallments !== undefined
+      ? Number(totalInstallments)
+      : 1;
+
+  if (!Number.isInteger(installmentsCount) || installmentsCount < 1 || installmentsCount > 120) {
+    const err = new Error('totalInstallments deve ser um inteiro entre 1 e 120.');
     err.statusCode = 400;
     throw err;
   }
@@ -101,18 +151,26 @@ async function createTransaction(payload) {
     }
 
     if (destinationAccountId) {
-      destAccount = await Account.findByPk(destinationAccountId, { transaction: t, lock: t.LOCK.UPDATE });
+      destAccount = await Account.findByPk(destinationAccountId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
       assertOwned(destAccount, userId, 'Conta de destino');
     }
 
     if (creditCardId) {
-      creditCard = await CreditCard.findByPk(creditCardId, { transaction: t, lock: t.LOCK.UPDATE });
+      creditCard = await CreditCard.findByPk(creditCardId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
       assertOwned(creditCard, userId, 'Cartão de crédito');
     }
 
     if (type === 'transfer') {
       if (!sourceAccount || !destAccount) {
-        const err = new Error('Transferência exige conta de origem (accountId) e conta de destino (destinationAccountId).');
+        const err = new Error(
+          'Transferência exige conta de origem (accountId) e conta de destino (destinationAccountId).'
+        );
         err.statusCode = 400;
         throw err;
       }
@@ -121,55 +179,83 @@ async function createTransaction(payload) {
         err.statusCode = 400;
         throw err;
       }
+      if (installmentsCount > 1) {
+        const err = new Error('Transferência não suporta parcelamento múltiplo.');
+        err.statusCode = 400;
+        throw err;
+      }
     } else if (!sourceAccount && !creditCard) {
-      const err = new Error('Lançamento exige uma conta (accountId) ou um cartão de crédito (creditCardId).');
+      const err = new Error(
+        'Lançamento exige uma conta (accountId) ou um cartão de crédito (creditCardId).'
+      );
       err.statusCode = 400;
       throw err;
     }
 
-    if (status === 'paid') {
-      if (type === 'income' && sourceAccount) {
-        await applyBalanceDelta(sourceAccount, amountCents, t);
-      } else if (type === 'expense') {
-        if (sourceAccount) {
-          await applyBalanceDelta(sourceAccount, -amountCents, t);
+    const installmentCentsList = splitInstallmentsCents(amountCents, installmentsCount);
+    const trimmedDesc = description.trim();
+    const createdRecords = [];
+
+    for (let idx = 0; idx < installmentsCount; idx += 1) {
+      const currentInstallment = installmentsCount > 1 ? idx + 1 : installmentNumber;
+      const totalInstValue = installmentsCount > 1 ? installmentsCount : totalInstallments;
+      const itemCents = installmentCentsList[idx];
+      const itemDate =
+        installmentsCount > 1 ? addMonthsToDateStr(transactionDate, idx) : transactionDate;
+      const itemDesc =
+        installmentsCount > 1
+          ? `${trimmedDesc} (${idx + 1}/${installmentsCount})`
+          : trimmedDesc;
+
+      if (status === 'paid') {
+        if (type === 'income' && sourceAccount) {
+          await applyBalanceDelta(sourceAccount, itemCents, t);
+        } else if (type === 'expense') {
+          if (sourceAccount) {
+            await applyBalanceDelta(sourceAccount, -itemCents, t);
+          }
+          if (creditCard) {
+            await applyCardLimitDelta(creditCard, -itemCents, t);
+          }
+        } else if (type === 'transfer') {
+          await applyBalanceDelta(sourceAccount, -itemCents, t);
+          await applyBalanceDelta(destAccount, itemCents, t);
         }
-        if (creditCard) {
-          await applyCardLimitDelta(creditCard, -amountCents, t);
-        }
-      } else if (type === 'transfer') {
-        await applyBalanceDelta(sourceAccount, -amountCents, t);
-        await applyBalanceDelta(destAccount, amountCents, t);
       }
+
+      const created = await Transaction.create(
+        {
+          userId,
+          categoryId,
+          accountId: sourceAccount ? sourceAccount.id : null,
+          creditCardId: creditCard ? creditCard.id : null,
+          destinationAccountId: destAccount ? destAccount.id : null,
+          type,
+          amount: fromCents(itemCents),
+          description: itemDesc,
+          transactionDate: itemDate,
+          status,
+          installmentNumber: currentInstallment,
+          totalInstallments: totalInstValue,
+          isRecurring,
+          notes,
+        },
+        { transaction: t }
+      );
+
+      createdRecords.push(created);
     }
 
-    const created = await Transaction.create(
-      {
-        userId,
-        categoryId,
-        accountId: sourceAccount ? sourceAccount.id : null,
-        creditCardId: creditCard ? creditCard.id : null,
-        destinationAccountId: destAccount ? destAccount.id : null,
-        type,
-        amount: fromCents(amountCents),
-        description: description.trim(),
-        transactionDate,
-        status,
-        installmentNumber,
-        totalInstallments,
-        isRecurring,
-        notes,
-      },
-      { transaction: t }
-    );
-
-    return created;
+    return installmentsCount > 1 ? createdRecords : createdRecords[0];
   });
 }
 
 async function cancelTransaction(transactionId, userId) {
   return sequelize.transaction(async (t) => {
-    const tx = await Transaction.findByPk(transactionId, { transaction: t, lock: t.LOCK.UPDATE });
+    const tx = await Transaction.findByPk(transactionId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
     assertOwned(tx, userId, 'Lançamento');
 
     if (tx.status === 'cancelled') {
@@ -191,7 +277,10 @@ async function cancelTransaction(transactionId, userId) {
           if (acc) await applyBalanceDelta(acc, amountCents, t);
         }
         if (tx.creditCardId) {
-          const card = await CreditCard.findByPk(tx.creditCardId, { transaction: t, lock: t.LOCK.UPDATE });
+          const card = await CreditCard.findByPk(tx.creditCardId, {
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+          });
           if (card) await applyCardLimitDelta(card, amountCents, t);
         }
       } else if (tx.type === 'transfer') {
@@ -200,7 +289,10 @@ async function cancelTransaction(transactionId, userId) {
           if (src) await applyBalanceDelta(src, amountCents, t);
         }
         if (tx.destinationAccountId) {
-          const dst = await Account.findByPk(tx.destinationAccountId, { transaction: t, lock: t.LOCK.UPDATE });
+          const dst = await Account.findByPk(tx.destinationAccountId, {
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+          });
           if (dst) await applyBalanceDelta(dst, -amountCents, t);
         }
       }
