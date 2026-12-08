@@ -1,11 +1,11 @@
 ﻿const transactionService = require('../services/transactionService');
 
 function resolveUserId(req) {
-  const raw = req.headers['x-user-id'] || req.body?.userId || req.query?.userId;
+  const raw = req.userId || req.headers['x-user-id'] || req.body?.userId || req.query?.userId;
   const userId = Number(raw);
   if (!Number.isInteger(userId) || userId <= 0) {
-    const err = new Error('userId válido é obrigatório (via x-user-id, query ou body).');
-    err.statusCode = 400;
+    const err = new Error('Usuário não autenticado ou userId inválido.');
+    err.statusCode = 401;
     throw err;
   }
   return userId;
