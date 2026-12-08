@@ -1,3 +1,4 @@
+﻿const { Op } = require('sequelize');
 const { sequelize, Account, CreditCard, Category, Transaction } = require('../models');
 
 function toCents(value) {
@@ -212,7 +213,82 @@ async function cancelTransaction(transactionId, userId) {
   });
 }
 
+function buildTransactionIncludes() {
+  return [
+    { model: Category, as: 'category', attributes: ['id', 'name', 'type', 'icon', 'color'], required: false },
+    { model: Account, as: 'account', attributes: ['id', 'name', 'type'], required: false },
+    { model: Account, as: 'destinationAccount', attributes: ['id', 'name', 'type'], required: false },
+    { model: CreditCard, as: 'creditCard', attributes: ['id', 'name'], required: false },
+  ];
+}
+
+async function listTransactions(userId, filters = {}) {
+  const {
+    startDate,
+    endDate,
+    type,
+    status,
+    accountId,
+    creditCardId,
+    categoryId,
+  } = filters;
+
+  const where = { userId };
+
+  if (type) {
+    if (!['income', 'expense', 'transfer'].includes(type)) {
+      const err = new Error('Filtro type inválido. Use: income, expense ou transfer.');
+      err.statusCode = 400;
+      throw err;
+    }
+    where.type = type;
+  }
+
+  if (status) {
+    if (!['pending', 'paid', 'cancelled'].includes(status)) {
+      const err = new Error('Filtro status inválido. Use: pending, paid ou cancelled.');
+      err.statusCode = 400;
+      throw err;
+    }
+    where.status = status;
+  }
+
+  if (accountId) {
+    const accId = Number(accountId);
+    where[Op.or] = [{ accountId: accId }, { destinationAccountId: accId }];
+  }
+
+  if (creditCardId) where.creditCardId = Number(creditCardId);
+  if (categoryId) where.categoryId = Number(categoryId);
+
+  if (startDate || endDate) {
+    where.transactionDate = {};
+    if (startDate) where.transactionDate[Op.gte] = startDate;
+    if (endDate) where.transactionDate[Op.lte] = endDate;
+  }
+
+  return Transaction.findAll({
+    where,
+    include: buildTransactionIncludes(),
+    order: [
+      ['transactionDate', 'DESC'],
+      ['id', 'DESC'],
+    ],
+  });
+}
+
+async function getTransactionById(transactionId, userId) {
+  const tx = await Transaction.findByPk(transactionId, {
+    include: buildTransactionIncludes(),
+  });
+
+  assertOwned(tx, userId, 'Lançamento');
+  return tx;
+}
+
 module.exports = {
   createTransaction,
   cancelTransaction,
+  listTransactions,
+  getTransactionById,
 };

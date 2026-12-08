@@ -1,11 +1,11 @@
-const { Router } = require('express');
-const transactionController = require('../controllers/transactionController');
+﻿const express = require('express');
+const ctrl = require('../controllers/transactionController');
 
-const router = Router();
+const router = express.Router();
 
-router.get('/', transactionController.index);
-router.get('/:id', transactionController.show);
-router.post('/', transactionController.store);
-router.patch('/:id/cancel', transactionController.cancel);
+router.get('/', ctrl.getTransactions);
+router.get('/:id', ctrl.getTransaction);
+router.post('/', ctrl.postTransaction);
+router.patch('/:id/cancel', ctrl.patchCancelTransaction);
 
 module.exports = router;
