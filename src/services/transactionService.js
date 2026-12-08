@@ -77,6 +77,40 @@ async function applyCardLimitDelta(card, deltaCents, transaction) {
   await card.save({ transaction });
 }
 
+async function applyPaidImpact(tx, direction, t) {
+  // direction: +1 aplica impacto de 'paid', -1 reverte impacto de 'paid'
+  const amountCents = toCents(tx.amount) * direction;
+
+  if (tx.type === 'income' && tx.accountId) {
+    const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (acc) await applyBalanceDelta(acc, amountCents, t);
+  } else if (tx.type === 'expense') {
+    if (tx.accountId) {
+      const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (acc) await applyBalanceDelta(acc, -amountCents, t);
+    }
+    if (tx.creditCardId) {
+      const card = await CreditCard.findByPk(tx.creditCardId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (card) await applyCardLimitDelta(card, -amountCents, t);
+    }
+  } else if (tx.type === 'transfer') {
+    if (tx.accountId) {
+      const src = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (src) await applyBalanceDelta(src, -amountCents, t);
+    }
+    if (tx.destinationAccountId) {
+      const dst = await Account.findByPk(tx.destinationAccountId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (dst) await applyBalanceDelta(dst, amountCents, t);
+    }
+  }
+}
+
 async function createTransaction(payload) {
   const {
     userId,
@@ -250,7 +284,9 @@ async function createTransaction(payload) {
   });
 }
 
-async function cancelTransaction(transactionId, userId) {
+async function updateTransaction(transactionId, userId, updates = {}) {
+  const { description, categoryId, transactionDate, status, notes } = updates;
+
   return sequelize.transaction(async (t) => {
     const tx = await Transaction.findByPk(transactionId, {
       transaction: t,
@@ -258,50 +294,89 @@ async function cancelTransaction(transactionId, userId) {
     });
     assertOwned(tx, userId, 'Lançamento');
 
-    if (tx.status === 'cancelled') {
-      const err = new Error('Lançamento já está cancelado.');
-      err.statusCode = 409;
-      throw err;
-    }
-
-    const previousStatus = tx.status;
-    const amountCents = toCents(tx.amount);
-
-    if (previousStatus === 'paid') {
-      if (tx.type === 'income' && tx.accountId) {
-        const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
-        if (acc) await applyBalanceDelta(acc, -amountCents, t);
-      } else if (tx.type === 'expense') {
-        if (tx.accountId) {
-          const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
-          if (acc) await applyBalanceDelta(acc, amountCents, t);
-        }
-        if (tx.creditCardId) {
-          const card = await CreditCard.findByPk(tx.creditCardId, {
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-          });
-          if (card) await applyCardLimitDelta(card, amountCents, t);
-        }
-      } else if (tx.type === 'transfer') {
-        if (tx.accountId) {
-          const src = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
-          if (src) await applyBalanceDelta(src, amountCents, t);
-        }
-        if (tx.destinationAccountId) {
-          const dst = await Account.findByPk(tx.destinationAccountId, {
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-          });
-          if (dst) await applyBalanceDelta(dst, -amountCents, t);
-        }
+    if (categoryId !== undefined) {
+      const category = await Category.findByPk(categoryId, { transaction: t });
+      if (!category) {
+        const err = new Error('Categoria não encontrada.');
+        err.statusCode = 404;
+        throw err;
       }
+      if (!category.isDefault && category.userId !== userId) {
+        const err = new Error('Categoria não pertence ao usuário.');
+        err.statusCode = 403;
+        throw err;
+      }
+      tx.categoryId = Number(categoryId);
     }
 
-    tx.status = 'cancelled';
-    await tx.save({ transaction: t });
+    if (description !== undefined) {
+      const trimmed = String(description).trim();
+      if (!trimmed) {
+        const err = new Error('description não pode ser vazia.');
+        err.statusCode = 400;
+        throw err;
+      }
+      tx.description = trimmed;
+    }
 
+    if (transactionDate !== undefined) {
+      addMonthsToDateStr(transactionDate, 0);
+      tx.transactionDate = transactionDate;
+    }
+
+    if (notes !== undefined) {
+      tx.notes = notes;
+    }
+
+    if (status !== undefined && status !== tx.status) {
+      if (!['pending', 'paid', 'cancelled'].includes(status)) {
+        const err = new Error('Status inválido. Use: pending, paid ou cancelled.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (tx.status === 'cancelled') {
+        const err = new Error('Lançamento cancelado não pode ter o status alterado.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      if (tx.status === 'pending' && status === 'paid') {
+        await applyPaidImpact(tx, 1, t);
+      } else if (tx.status === 'paid' && (status === 'pending' || status === 'cancelled')) {
+        await applyPaidImpact(tx, -1, t);
+      }
+
+      tx.status = status;
+    }
+
+    await tx.save({ transaction: t });
     return tx;
+  });
+}
+
+async function payTransaction(transactionId, userId) {
+  return updateTransaction(transactionId, userId, { status: 'paid' });
+}
+
+async function cancelTransaction(transactionId, userId) {
+  return updateTransaction(transactionId, userId, { status: 'cancelled' });
+}
+
+async function deleteTransaction(transactionId, userId) {
+  return sequelize.transaction(async (t) => {
+    const tx = await Transaction.findByPk(transactionId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    assertOwned(tx, userId, 'Lançamento');
+
+    if (tx.status === 'paid') {
+      await applyPaidImpact(tx, -1, t);
+    }
+
+    await tx.destroy({ transaction: t });
+    return { deleted: true, id: transactionId };
   });
 }
 
@@ -380,7 +455,10 @@ async function getTransactionById(transactionId, userId) {
 
 module.exports = {
   createTransaction,
+  updateTransaction,
+  payTransaction,
   cancelTransaction,
+  deleteTransaction,
   listTransactions,
   getTransactionById,
 };
