@@ -7,6 +7,7 @@ const dashboardRoutes = require('./routes/dashboardRoutes');
 const resourceRoutes = require('./routes/resourceRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const planningRoutes = require('./routes/planningRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
 
@@ -18,6 +19,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/admin', authenticate, adminRoutes);
 app.use('/api/transactions', authenticate, transactionRoutes);
 app.use('/api/dashboard', authenticate, dashboardRoutes);
 app.use('/api/reports', authenticate, reportRoutes);

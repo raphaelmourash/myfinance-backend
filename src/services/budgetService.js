@@ -71,13 +71,21 @@ async function listBudgets(userId, query = {}) {
     const spentCents = spentByCategory.get(plain.categoryId) || 0;
     const remainingCents = limitCents - spentCents;
     const usagePercent = limitCents > 0 ? Number(((spentCents / limitCents) * 100).toFixed(2)) : 0;
+    const exceeded = spentCents > limitCents;
+    const alert80 = usagePercent >= 80;
 
     return {
       ...plain,
       spentAmount: fromCents(spentCents),
       remainingAmount: fromCents(remainingCents),
       usagePercent,
-      exceeded: spentCents > limitCents,
+      alert80,
+      exceeded,
+      alertMessage: exceeded
+        ? 'Limite do orçamento ultrapassado.'
+        : alert80
+        ? 'Atenção: você atingiu 80% ou mais do limite mensal.'
+        : null,
     };
   });
 }

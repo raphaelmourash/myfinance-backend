@@ -50,10 +50,40 @@ async function updatePassword(req, res) {
   }
 }
 
+async function forgotPassword(req, res) {
+  try {
+    const data = await authService.forgotPassword(req.body);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function resetPassword(req, res) {
+  try {
+    const data = await authService.resetPassword(req.body);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function deleteAccount(req, res) {
+  try {
+    const data = await authService.deleteAccount(req.userId, req.body);
+    return res.json(data);
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
 module.exports = {
   register,
   login,
   me,
   updateMe,
   updatePassword,
+  forgotPassword,
+  resetPassword,
+  deleteAccount,
 };
