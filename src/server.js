@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 const app = require('./app');
 const { sequelize } = require('./models');
 
@@ -8,6 +8,9 @@ async function startServer() {
   try {
     await sequelize.authenticate();
     console.log('Conexão com PostgreSQL (Neon) estabelecida com sucesso.');
+
+    await sequelize.sync();
+    console.log('Modelos sincronizados com sucesso.');
 
     app.listen(PORT, () => {
       console.log(`Servidor MyFinance rodando em http://localhost:${PORT}`);

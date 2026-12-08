@@ -15,6 +15,8 @@ router.get('/credit-cards', ctrl.getCreditCards);
 router.post('/credit-cards', ctrl.postCreditCard);
 router.put('/credit-cards/:id', ctrl.patchCreditCard);
 router.patch('/credit-cards/:id', ctrl.patchCreditCard);
+router.get('/credit-cards/:id/invoices', ctrl.getCardInvoices);
+router.post('/credit-cards/:id/invoices/pay', ctrl.postPayCardInvoice);
 
 router.get('/categories', ctrl.getCategories);
 router.post('/categories', ctrl.postCategory);

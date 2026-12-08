@@ -1,11 +1,12 @@
 ﻿const resourceService = require('../services/resourceService');
+const invoiceService = require('../services/invoiceService');
 
 function resolveUserId(req) {
-  const raw = req.headers['x-user-id'] || req.body?.userId || req.query?.userId;
+  const raw = req.userId || req.headers['x-user-id'] || req.body?.userId || req.query?.userId;
   const userId = Number(raw);
   if (!Number.isInteger(userId) || userId <= 0) {
-    const err = new Error('userId válido é obrigatório (via x-user-id, query ou body).');
-    err.statusCode = 400;
+    const err = new Error('Usuário não autenticado ou userId inválido.');
+    err.statusCode = 401;
     throw err;
   }
   return userId;
@@ -19,8 +20,7 @@ function handleError(res, err) {
 async function getAccounts(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.listAccounts(userId);
-    return res.json(data);
+    return res.json(await resourceService.listAccounts(userId));
   } catch (err) {
     return handleError(res, err);
   }
@@ -29,8 +29,7 @@ async function getAccounts(req, res) {
 async function getAccount(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.getAccountById(userId, Number(req.params.id));
-    return res.json(data);
+    return res.json(await resourceService.getAccountById(userId, Number(req.params.id)));
   } catch (err) {
     return handleError(res, err);
   }
@@ -39,8 +38,7 @@ async function getAccount(req, res) {
 async function getAccountBalance(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.getAccountBalance(userId, Number(req.params.id));
-    return res.json(data);
+    return res.json(await resourceService.getAccountBalance(userId, Number(req.params.id)));
   } catch (err) {
     return handleError(res, err);
   }
@@ -49,8 +47,7 @@ async function getAccountBalance(req, res) {
 async function postAccount(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.createAccount(userId, req.body);
-    return res.status(201).json(data);
+    return res.status(201).json(await resourceService.createAccount(userId, req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -59,8 +56,7 @@ async function postAccount(req, res) {
 async function patchAccount(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.updateAccount(userId, Number(req.params.id), req.body);
-    return res.json(data);
+    return res.json(await resourceService.updateAccount(userId, Number(req.params.id), req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -69,8 +65,7 @@ async function patchAccount(req, res) {
 async function deleteAccount(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.deleteAccount(userId, Number(req.params.id));
-    return res.json(data);
+    return res.json(await resourceService.deleteAccount(userId, Number(req.params.id)));
   } catch (err) {
     return handleError(res, err);
   }
@@ -79,8 +74,7 @@ async function deleteAccount(req, res) {
 async function getCreditCards(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.listCreditCards(userId);
-    return res.json(data);
+    return res.json(await resourceService.listCreditCards(userId));
   } catch (err) {
     return handleError(res, err);
   }
@@ -89,8 +83,7 @@ async function getCreditCards(req, res) {
 async function postCreditCard(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.createCreditCard(userId, req.body);
-    return res.status(201).json(data);
+    return res.status(201).json(await resourceService.createCreditCard(userId, req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -99,8 +92,25 @@ async function postCreditCard(req, res) {
 async function patchCreditCard(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.updateCreditCard(userId, Number(req.params.id), req.body);
-    return res.json(data);
+    return res.json(await resourceService.updateCreditCard(userId, Number(req.params.id), req.body));
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function getCardInvoices(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    return res.json(await invoiceService.getCardInvoicesSummary(userId, Number(req.params.id), req.query));
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function postPayCardInvoice(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    return res.json(await invoiceService.payCardInvoice(userId, Number(req.params.id), req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -109,8 +119,7 @@ async function patchCreditCard(req, res) {
 async function getCategories(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.listCategories(userId);
-    return res.json(data);
+    return res.json(await resourceService.listCategories(userId));
   } catch (err) {
     return handleError(res, err);
   }
@@ -119,8 +128,7 @@ async function getCategories(req, res) {
 async function postCategory(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.createCategory(userId, req.body);
-    return res.status(201).json(data);
+    return res.status(201).json(await resourceService.createCategory(userId, req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -129,8 +137,7 @@ async function postCategory(req, res) {
 async function patchCategory(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.updateCategory(userId, Number(req.params.id), req.body);
-    return res.json(data);
+    return res.json(await resourceService.updateCategory(userId, Number(req.params.id), req.body));
   } catch (err) {
     return handleError(res, err);
   }
@@ -139,8 +146,7 @@ async function patchCategory(req, res) {
 async function deleteCategory(req, res) {
   try {
     const userId = resolveUserId(req);
-    const data = await resourceService.deleteCategory(userId, Number(req.params.id));
-    return res.json(data);
+    return res.json(await resourceService.deleteCategory(userId, Number(req.params.id)));
   } catch (err) {
     return handleError(res, err);
   }
@@ -156,6 +162,8 @@ module.exports = {
   getCreditCards,
   postCreditCard,
   patchCreditCard,
+  getCardInvoices,
+  postPayCardInvoice,
   getCategories,
   postCategory,
   patchCategory,
