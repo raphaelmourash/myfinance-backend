@@ -1,13 +1,23 @@
 ﻿const { Op } = require('sequelize');
 const { sequelize, Account, CreditCard, Category, Transaction } = require('../models');
 
+function buildError(message, statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
 function toCents(value) {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) {
-    const err = new Error('Valor monetário deve ser maior que zero.');
-    err.statusCode = 400;
-    throw err;
+    throw buildError('Valor monetário deve ser maior que zero.', 400);
   }
+  return Math.round(num * 100);
+}
+
+function toSignedCents(value) {
+  const num = Number(value ?? 0);
+  if (!Number.isFinite(num)) return 0;
   return Math.round(num * 100);
 }
 
@@ -17,14 +27,25 @@ function fromCents(cents) {
 
 function assertOwned(record, userId, label) {
   if (!record) {
-    const err = new Error(`${label} não encontrado.`);
-    err.statusCode = 404;
-    throw err;
+    throw buildError(`${label} não encontrado.`, 404);
   }
   if (record.userId !== userId) {
-    const err = new Error(`${label} não pertence ao usuário.`);
-    err.statusCode = 403;
-    throw err;
+    throw buildError(`${label} não pertence ao usuário.`, 403);
+  }
+}
+
+function assertValidCategory(category, userId, txType) {
+  if (!category) {
+    throw buildError('Categoria não encontrada.', 404);
+  }
+  if (!category.isDefault && category.userId !== userId) {
+    throw buildError('Categoria não pertence ao usuário.', 403);
+  }
+  if (category.status && category.status !== 'active') {
+    throw buildError('Categoria desativada não pode ser utilizada em lançamentos.', 400);
+  }
+  if ((txType === 'income' || txType === 'expense') && category.type && category.type !== txType) {
+    throw buildError(`Categoria incompatível com o tipo de lançamento (${txType}).`, 400);
   }
 }
 
@@ -41,9 +62,7 @@ function splitInstallmentsCents(totalCents, totalInstallments) {
 function addMonthsToDateStr(dateStr, monthsToAdd) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr).trim());
   if (!match) {
-    const err = new Error('transactionDate inválida. Use o formato YYYY-MM-DD.');
-    err.statusCode = 400;
-    throw err;
+    throw buildError('transactionDate inválida. Use o formato YYYY-MM-DD.', 400);
   }
   const year = Number(match[1]);
   const monthIndex = Number(match[2]) - 1 + monthsToAdd;
@@ -59,26 +78,19 @@ function addMonthsToDateStr(dateStr, monthsToAdd) {
   return `${targetYear}-${mm}-${dd}`;
 }
 
-async function applyBalanceDelta(account, deltaCents, transaction) {
-  const currentCents =
-    toCents(Math.abs(Number(account.currentBalance))) *
-    (Number(account.currentBalance) < 0 ? -1 : 1);
-  const nextCents = currentCents + deltaCents;
+async function applyBalanceDelta(account, deltaCents, t) {
+  const nextCents = toSignedCents(account.currentBalance) + deltaCents;
   account.currentBalance = fromCents(nextCents);
-  await account.save({ transaction });
+  await account.save({ transaction: t });
 }
 
-async function applyCardLimitDelta(card, deltaCents, transaction) {
-  const availCents =
-    toCents(Math.abs(Number(card.availableLimit))) *
-    (Number(card.availableLimit) < 0 ? -1 : 1);
-  const nextCents = availCents + deltaCents;
+async function applyCardLimitDelta(card, deltaCents, t) {
+  const nextCents = toSignedCents(card.availableLimit) + deltaCents;
   card.availableLimit = fromCents(nextCents);
-  await card.save({ transaction });
+  await card.save({ transaction: t });
 }
 
 async function applyPaidImpact(tx, direction, t) {
-  // direction: +1 aplica impacto de 'paid', -1 reverte impacto de 'paid'
   const amountCents = toCents(tx.amount) * direction;
 
   if (tx.type === 'income' && tx.accountId) {
@@ -89,12 +101,12 @@ async function applyPaidImpact(tx, direction, t) {
       const acc = await Account.findByPk(tx.accountId, { transaction: t, lock: t.LOCK.UPDATE });
       if (acc) await applyBalanceDelta(acc, -amountCents, t);
     }
-    if (tx.creditCardId) {
+    if (tx.creditCardId && direction === -1) {
       const card = await CreditCard.findByPk(tx.creditCardId, {
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-      if (card) await applyCardLimitDelta(card, -amountCents, t);
+      if (card) await applyCardLimitDelta(card, Math.abs(amountCents), t);
     }
   } else if (tx.type === 'transfer') {
     if (tx.accountId) {
@@ -130,23 +142,18 @@ async function createTransaction(payload) {
   } = payload;
 
   if (!userId || !categoryId || !type || !description || !transactionDate) {
-    const err = new Error(
-      'Campos obrigatórios ausentes: userId, categoryId, type, description, transactionDate.'
+    throw buildError(
+      'Campos obrigatórios ausentes: userId, categoryId, type, description, transactionDate.',
+      400
     );
-    err.statusCode = 400;
-    throw err;
   }
 
   if (!['income', 'expense', 'transfer'].includes(type)) {
-    const err = new Error('Tipo de lançamento inválido. Use: income, expense ou transfer.');
-    err.statusCode = 400;
-    throw err;
+    throw buildError('Tipo de lançamento inválido. Use: income, expense ou transfer.', 400);
   }
 
   if (!['pending', 'paid', 'cancelled'].includes(status)) {
-    const err = new Error('Status inválido. Use: pending, paid ou cancelled.');
-    err.statusCode = 400;
-    throw err;
+    throw buildError('Status inválido. Use: pending, paid ou cancelled.', 400);
   }
 
   const installmentsCount =
@@ -155,25 +162,14 @@ async function createTransaction(payload) {
       : 1;
 
   if (!Number.isInteger(installmentsCount) || installmentsCount < 1 || installmentsCount > 120) {
-    const err = new Error('totalInstallments deve ser um inteiro entre 1 e 120.');
-    err.statusCode = 400;
-    throw err;
+    throw buildError('totalInstallments deve ser um inteiro entre 1 e 120.', 400);
   }
 
   const amountCents = toCents(amount);
 
   return sequelize.transaction(async (t) => {
     const category = await Category.findByPk(categoryId, { transaction: t });
-    if (!category) {
-      const err = new Error('Categoria não encontrada.');
-      err.statusCode = 404;
-      throw err;
-    }
-    if (!category.isDefault && category.userId !== userId) {
-      const err = new Error('Categoria não pertence ao usuário.');
-      err.statusCode = 403;
-      throw err;
-    }
+    assertValidCategory(category, userId, type);
 
     let sourceAccount = null;
     let destAccount = null;
@@ -202,28 +198,22 @@ async function createTransaction(payload) {
 
     if (type === 'transfer') {
       if (!sourceAccount || !destAccount) {
-        const err = new Error(
-          'Transferência exige conta de origem (accountId) e conta de destino (destinationAccountId).'
+        throw buildError(
+          'Transferência exige conta de origem (accountId) e conta de destino (destinationAccountId).',
+          400
         );
-        err.statusCode = 400;
-        throw err;
       }
       if (sourceAccount.id === destAccount.id) {
-        const err = new Error('Conta de origem e conta de destino devem ser diferentes.');
-        err.statusCode = 400;
-        throw err;
+        throw buildError('Conta de origem e conta de destino devem ser diferentes.', 400);
       }
       if (installmentsCount > 1) {
-        const err = new Error('Transferência não suporta parcelamento múltiplo.');
-        err.statusCode = 400;
-        throw err;
+        throw buildError('Transferência não suporta parcelamento múltiplo.', 400);
       }
     } else if (!sourceAccount && !creditCard) {
-      const err = new Error(
-        'Lançamento exige uma conta (accountId) ou um cartão de crédito (creditCardId).'
+      throw buildError(
+        'Lançamento exige uma conta (accountId) ou um cartão de crédito (creditCardId).',
+        400
       );
-      err.statusCode = 400;
-      throw err;
     }
 
     const installmentCentsList = splitInstallmentsCents(amountCents, installmentsCount);
@@ -241,17 +231,17 @@ async function createTransaction(payload) {
           ? `${trimmedDesc} (${idx + 1}/${installmentsCount})`
           : trimmedDesc;
 
-      if (status === 'paid') {
-        if (type === 'income' && sourceAccount) {
+      if (status !== 'cancelled') {
+        if (type === 'income' && sourceAccount && status === 'paid') {
           await applyBalanceDelta(sourceAccount, itemCents, t);
         } else if (type === 'expense') {
-          if (sourceAccount) {
+          if (sourceAccount && status === 'paid') {
             await applyBalanceDelta(sourceAccount, -itemCents, t);
           }
           if (creditCard) {
             await applyCardLimitDelta(creditCard, -itemCents, t);
           }
-        } else if (type === 'transfer') {
+        } else if (type === 'transfer' && status === 'paid') {
           await applyBalanceDelta(sourceAccount, -itemCents, t);
           await applyBalanceDelta(destAccount, itemCents, t);
         }
@@ -296,25 +286,14 @@ async function updateTransaction(transactionId, userId, updates = {}) {
 
     if (categoryId !== undefined) {
       const category = await Category.findByPk(categoryId, { transaction: t });
-      if (!category) {
-        const err = new Error('Categoria não encontrada.');
-        err.statusCode = 404;
-        throw err;
-      }
-      if (!category.isDefault && category.userId !== userId) {
-        const err = new Error('Categoria não pertence ao usuário.');
-        err.statusCode = 403;
-        throw err;
-      }
+      assertValidCategory(category, userId, tx.type);
       tx.categoryId = Number(categoryId);
     }
 
     if (description !== undefined) {
       const trimmed = String(description).trim();
       if (!trimmed) {
-        const err = new Error('description não pode ser vazia.');
-        err.statusCode = 400;
-        throw err;
+        throw buildError('description não pode ser vazia.', 400);
       }
       tx.description = trimmed;
     }
@@ -330,21 +309,23 @@ async function updateTransaction(transactionId, userId, updates = {}) {
 
     if (status !== undefined && status !== tx.status) {
       if (!['pending', 'paid', 'cancelled'].includes(status)) {
-        const err = new Error('Status inválido. Use: pending, paid ou cancelled.');
-        err.statusCode = 400;
-        throw err;
+        throw buildError('Status inválido. Use: pending, paid ou cancelled.', 400);
       }
 
       if (tx.status === 'cancelled') {
-        const err = new Error('Lançamento cancelado não pode ter o status alterado.');
-        err.statusCode = 409;
-        throw err;
+        throw buildError('Lançamento cancelado não pode ter o status alterado.', 409);
       }
 
       if (tx.status === 'pending' && status === 'paid') {
         await applyPaidImpact(tx, 1, t);
       } else if (tx.status === 'paid' && (status === 'pending' || status === 'cancelled')) {
         await applyPaidImpact(tx, -1, t);
+      } else if (tx.status === 'pending' && status === 'cancelled' && tx.creditCardId) {
+        const card = await CreditCard.findByPk(tx.creditCardId, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        if (card) await applyCardLimitDelta(card, toCents(tx.amount), t);
       }
 
       tx.status = status;
@@ -371,7 +352,15 @@ async function deleteTransaction(transactionId, userId) {
     });
     assertOwned(tx, userId, 'Lançamento');
 
-    if (tx.status === 'paid') {
+    if (tx.status !== 'cancelled' && tx.creditCardId) {
+      const card = await CreditCard.findByPk(tx.creditCardId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (card) await applyCardLimitDelta(card, toCents(tx.amount), t);
+    }
+
+    if (tx.status === 'paid' && !tx.creditCardId) {
       await applyPaidImpact(tx, -1, t);
     }
 
@@ -390,32 +379,20 @@ function buildTransactionIncludes() {
 }
 
 async function listTransactions(userId, filters = {}) {
-  const {
-    startDate,
-    endDate,
-    type,
-    status,
-    accountId,
-    creditCardId,
-    categoryId,
-  } = filters;
+  const { startDate, endDate, type, status, accountId, creditCardId, categoryId } = filters;
 
   const where = { userId };
 
   if (type) {
     if (!['income', 'expense', 'transfer'].includes(type)) {
-      const err = new Error('Filtro type inválido. Use: income, expense ou transfer.');
-      err.statusCode = 400;
-      throw err;
+      throw buildError('Filtro type inválido. Use: income, expense ou transfer.', 400);
     }
     where.type = type;
   }
 
   if (status) {
     if (!['pending', 'paid', 'cancelled'].includes(status)) {
-      const err = new Error('Filtro status inválido. Use: pending, paid ou cancelled.');
-      err.statusCode = 400;
-      throw err;
+      throw buildError('Filtro status inválido. Use: pending, paid ou cancelled.', 400);
     }
     where.status = status;
   }
