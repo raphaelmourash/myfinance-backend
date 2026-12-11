@@ -14,6 +14,16 @@ const Transaction = sequelize.define(
       field: 'user_id',
       allowNull: false,
     },
+    familyId: {
+      type: DataTypes.INTEGER,
+      field: 'family_id',
+      allowNull: true,
+    },
+    settlementItemId: {
+      type: DataTypes.INTEGER,
+      field: 'settlement_item_id',
+      allowNull: true,
+    },
     categoryId: {
       type: DataTypes.INTEGER,
       field: 'category_id',
@@ -96,6 +106,9 @@ const Transaction = sequelize.define(
 Transaction.associate = (models) => {
   if (models.User) {
     Transaction.belongsTo(models.User, { foreignKey: 'userId', as: 'user' });
+  }
+  if (models.Family) {
+    Transaction.belongsTo(models.Family, { foreignKey: 'familyId', as: 'family' });
   }
   if (models.Category) {
     Transaction.belongsTo(models.Category, { foreignKey: 'categoryId', as: 'category' });

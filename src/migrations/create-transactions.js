@@ -2,128 +2,54 @@
 
 module.exports = {
   async up(queryInterface, Sequelize) {
-    await queryInterface.createTable('transactions', {
-      id: {
-        type: Sequelize.INTEGER,
-        primaryKey: true,
-        autoIncrement: true,
-        allowNull: false,
-      },
-      user_id: {
-        type: Sequelize.INTEGER,
-        allowNull: false,
-        references: {
-          model: 'users',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'CASCADE',
-      },
-      category_id: {
-        type: Sequelize.INTEGER,
-        allowNull: false,
-        references: {
-          model: 'categories',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'RESTRICT',
-      },
-      account_id: {
-        type: Sequelize.INTEGER,
-        allowNull: true,
-        references: {
-          model: 'accounts',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'SET NULL',
-      },
-      credit_card_id: {
-        type: Sequelize.INTEGER,
-        allowNull: true,
-        references: {
-          model: 'credit_cards',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'SET NULL',
-      },
-      destination_account_id: {
-        type: Sequelize.INTEGER,
-        allowNull: true,
-        references: {
-          model: 'accounts',
-          key: 'id',
-        },
-        onUpdate: 'CASCADE',
-        onDelete: 'SET NULL',
-      },
-      type: {
-        type: Sequelize.STRING(20),
-        allowNull: false,
-      },
-      amount: {
-        type: Sequelize.DECIMAL(14, 2),
-        allowNull: false,
-      },
-      description: {
-        type: Sequelize.STRING(200),
-        allowNull: false,
-      },
-      transaction_date: {
-        type: Sequelize.DATEONLY,
-        allowNull: false,
-      },
-      status: {
-        type: Sequelize.STRING(20),
-        allowNull: false,
-        defaultValue: 'paid',
-      },
-      installment_number: {
-        type: Sequelize.INTEGER,
-        allowNull: true,
-      },
-      total_installments: {
-        type: Sequelize.INTEGER,
-        allowNull: true,
-      },
-      is_recurring: {
-        type: Sequelize.BOOLEAN,
-        allowNull: false,
-        defaultValue: false,
-      },
-      notes: {
-        type: Sequelize.TEXT,
-        allowNull: true,
-      },
-      created_at: {
-        type: Sequelize.DATE,
-        allowNull: false,
-        defaultValue: Sequelize.fn('NOW'),
-      },
-      updated_at: {
-        type: Sequelize.DATE,
-        allowNull: false,
-        defaultValue: Sequelize.fn('NOW'),
-      },
-    });
+    await queryInterface.sequelize.query(`
+      CREATE TABLE IF NOT EXISTS "transactions" (
+        "id" SERIAL PRIMARY KEY,
+        "user_id" INTEGER NOT NULL REFERENCES "users" ("id") ON UPDATE CASCADE ON DELETE CASCADE,
+        "category_id" INTEGER NOT NULL REFERENCES "categories" ("id") ON UPDATE CASCADE ON DELETE RESTRICT,
+        "account_id" INTEGER REFERENCES "accounts" ("id") ON UPDATE CASCADE ON DELETE SET NULL,
+        "credit_card_id" INTEGER REFERENCES "credit_cards" ("id") ON UPDATE CASCADE ON DELETE SET NULL,
+        "destination_account_id" INTEGER REFERENCES "accounts" ("id") ON UPDATE CASCADE ON DELETE SET NULL,
+        "type" VARCHAR(20) NOT NULL,
+        "amount" DECIMAL(14, 2) NOT NULL,
+        "description" VARCHAR(200) NOT NULL,
+        "transaction_date" DATE NOT NULL,
+        "status" VARCHAR(20) NOT NULL DEFAULT 'paid',
+        "installment_number" INTEGER,
+        "total_installments" INTEGER,
+        "is_recurring" BOOLEAN NOT NULL DEFAULT false,
+        "notes" TEXT,
+        "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+        "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+      );
+    `);
 
-    await queryInterface.addIndex('transactions', ['user_id', 'transaction_date'], {
-      name: 'transactions_user_date_idx',
-    });
-    await queryInterface.addIndex('transactions', ['user_id', 'type'], {
-      name: 'transactions_user_type_idx',
-    });
-    await queryInterface.addIndex('transactions', ['category_id'], {
-      name: 'transactions_category_id_idx',
-    });
-    await queryInterface.addIndex('transactions', ['account_id'], {
-      name: 'transactions_account_id_idx',
-    });
-    await queryInterface.addIndex('transactions', ['credit_card_id'], {
-      name: 'transactions_credit_card_id_idx',
-    });
+    await queryInterface.sequelize.query(`
+      CREATE INDEX IF NOT EXISTS "transactions_user_date_idx"
+      ON "transactions" ("user_id", "transaction_date");
+    `);
+
+    await queryInterface.sequelize.query(`
+      CREATE INDEX IF NOT EXISTS "transactions_user_type_idx"
+      ON "transactions" ("user_id", "type");
+    `);
+
+    await queryInterface.sequelize.query(`
+      CREATE INDEX IF NOT EXISTS "transactions_category_id_idx"
+      ON "transactions" ("category_id");
+    `);
+
+    await queryInterface.sequelize.query(`
+      CREATE INDEX IF NOT EXISTS "transactions_account_id_idx"
+      ON "transactions" ("account_id");
+    `);
+
+    await queryInterface.sequelize.query(`
+      CREATE INDEX IF NOT EXISTS "transactions_credit_card_id_idx"
+      ON "transactions" ("credit_card_id");
+    `);
+
+    void Sequelize;
   },
 
   async down(queryInterface) {
