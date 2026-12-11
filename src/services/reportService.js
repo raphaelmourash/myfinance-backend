@@ -26,6 +26,10 @@ function normalizeStatus(tx, todayStr) {
   return tx.status;
 }
 
+function isDuplicateCardPaymentExpense(tx) {
+  return tx.type === 'expense' && tx.status === 'paid' && Boolean(tx.creditCardId);
+}
+
 async function fetchFilteredTransactions(userId, filters = {}, forcedType = null) {
   const { startDate, endDate, categoryId, accountId, status, type } = filters;
   const effectiveType = forcedType || type;
@@ -101,6 +105,8 @@ function summarizeByType(items) {
 
   for (const item of items) {
     if (item.status === 'cancelled') continue;
+    if (isDuplicateCardPaymentExpense(item)) continue;
+
     const cents = Math.abs(toSignedCents(item.amount));
 
     if (item.status === 'paid') realizedCents += cents;
@@ -191,6 +197,8 @@ async function getCashFlowReport(userId, filters = {}) {
 
   for (const tx of items) {
     if (tx.status === 'cancelled' || tx.type === 'transfer') continue;
+    if (isDuplicateCardPaymentExpense(tx)) continue;
+
     const cents = Math.abs(toSignedCents(tx.amount));
     if (tx.status === 'paid') {
       if (tx.type === 'income') inflowRealizedCents += cents;

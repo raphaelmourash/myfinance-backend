@@ -15,6 +15,21 @@ function toMoneyString(value, fieldName, { allowZero = true } = {}) {
   return (Math.round(num * 100) / 100).toFixed(2);
 }
 
+function validateCardDay(day, label) {
+  const num = Number(day);
+  if (!Number.isInteger(num) || num < 1 || num > 31) {
+    throw buildError(`${label} deve ser um dia válido entre 1 e 31.`, 400);
+  }
+  return num;
+}
+
+function validateCategoryStatus(status) {
+  if (!['active', 'inactive'].includes(status)) {
+    throw buildError('Status da categoria deve ser active ou inactive.', 400);
+  }
+  return status;
+}
+
 // --- ACCOUNTS ---
 async function listAccounts(userId) {
   return Account.findAll({
@@ -110,14 +125,16 @@ async function createCreditCard(userId, payload) {
   const limitStr = toMoneyString(creditLimit, 'Limite do cartão', { allowZero: false });
   const availStr =
     availableLimit !== undefined ? toMoneyString(availableLimit, 'Limite disponível') : limitStr;
+  const validClosingDay = validateCardDay(closingDay, 'Dia de fechamento');
+  const validDueDay = validateCardDay(dueDay, 'Dia de vencimento');
 
   return CreditCard.create({
     userId,
     name: String(name).trim(),
     creditLimit: limitStr,
     availableLimit: availStr,
-    closingDay: Number(closingDay),
-    dueDay: Number(dueDay),
+    closingDay: validClosingDay,
+    dueDay: validDueDay,
     status,
   });
 }
@@ -126,9 +143,16 @@ async function updateCreditCard(userId, cardId, payload) {
   const card = await CreditCard.findOne({ where: { id: cardId, userId } });
   if (!card) throw buildError('Cartão de crédito não encontrado.', 404);
 
-  if (payload.name !== undefined) card.name = String(payload.name).trim();
-  if (payload.closingDay !== undefined) card.closingDay = Number(closingDay);
-  if (payload.dueDay !== undefined) card.dueDay = Number(dueDay);
+  if (payload.name !== undefined) {
+    if (!String(payload.name).trim()) throw buildError('Nome do cartão é obrigatório.', 400);
+    card.name = String(payload.name).trim();
+  }
+  if (payload.closingDay !== undefined) {
+    card.closingDay = validateCardDay(payload.closingDay, 'Dia de fechamento');
+  }
+  if (payload.dueDay !== undefined) {
+    card.dueDay = validateCardDay(payload.dueDay, 'Dia de vencimento');
+  }
   if (payload.status !== undefined) card.status = payload.status;
   if (payload.creditLimit !== undefined) {
     const newLimitCents = Math.round(
@@ -166,13 +190,14 @@ async function createCategory(userId, payload) {
   if (!['income', 'expense'].includes(type)) {
     throw buildError('Tipo da categoria deve ser income ou expense.', 400);
   }
+  const validStatus = validateCategoryStatus(status);
   return Category.create({
     userId,
     name: String(name).trim(),
     type,
     color,
     icon,
-    status,
+    status: validStatus,
     isDefault: false,
   });
 }
@@ -193,7 +218,7 @@ async function updateCategory(userId, categoryId, payload) {
   }
   if (payload.color !== undefined) cat.color = payload.color;
   if (payload.icon !== undefined) cat.icon = payload.icon;
-  if (payload.status !== undefined) cat.status = payload.status;
+  if (payload.status !== undefined) cat.status = validateCategoryStatus(payload.status);
 
   await cat.save();
   return cat;

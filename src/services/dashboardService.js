@@ -11,6 +11,10 @@ function fromCents(cents) {
   return (cents / 100).toFixed(2);
 }
 
+function isDuplicateCardPaymentExpense(tx) {
+  return tx.type === 'expense' && tx.status === 'paid' && Boolean(tx.creditCardId);
+}
+
 async function getSummary(userId, filters = {}) {
   const { startDate, endDate } = filters;
 
@@ -65,17 +69,19 @@ async function getSummary(userId, filters = {}) {
         current.totalCents += cents;
         incomeByCategoryMap.set(catId, current);
       } else if (tx.type === 'expense') {
-        paidExpenseCents += cents;
-        const catId = tx.categoryId ?? 0;
-        const current = expenseByCategoryMap.get(catId) || {
-          categoryId: tx.categoryId,
-          name: tx.category?.name || 'Sem categoria',
-          icon: tx.category?.icon || null,
-          color: tx.category?.color || null,
-          totalCents: 0,
-        };
-        current.totalCents += cents;
-        expenseByCategoryMap.set(catId, current);
+        if (!isDuplicateCardPaymentExpense(tx)) {
+          paidExpenseCents += cents;
+          const catId = tx.categoryId ?? 0;
+          const current = expenseByCategoryMap.get(catId) || {
+            categoryId: tx.categoryId,
+            name: tx.category?.name || 'Sem categoria',
+            icon: tx.category?.icon || null,
+            color: tx.category?.color || null,
+            totalCents: 0,
+          };
+          current.totalCents += cents;
+          expenseByCategoryMap.set(catId, current);
+        }
       } else if (tx.type === 'transfer') {
         paidTransferCents += cents;
       }

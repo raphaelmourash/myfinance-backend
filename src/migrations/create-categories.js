@@ -40,6 +40,11 @@ module.exports = {
         allowNull: false,
         defaultValue: false,
       },
+      status: {
+        type: Sequelize.STRING(20),
+        allowNull: false,
+        defaultValue: 'active',
+      },
       created_at: {
         type: Sequelize.DATE,
         allowNull: false,
@@ -54,6 +59,9 @@ module.exports = {
 
     await queryInterface.addIndex('categories', ['user_id', 'type'], {
       name: 'categories_user_id_type_idx',
+    });
+    await queryInterface.addIndex('categories', ['user_id', 'status'], {
+      name: 'categories_user_id_status_idx',
     });
     await queryInterface.addIndex('categories', ['is_default'], {
       name: 'categories_is_default_idx',

@@ -39,6 +39,14 @@ const Category = sequelize.define(
       allowNull: false,
       defaultValue: false,
     },
+    status: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'active',
+      validate: {
+        isIn: [['active', 'inactive']],
+      },
+    },
   },
   {
     tableName: 'categories',

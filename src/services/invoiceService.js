@@ -25,6 +25,37 @@ function fromCents(cents) {
   return (cents / 100).toFixed(2);
 }
 
+async function resolveExpenseCategory(userId, categoryId, t) {
+  if (categoryId !== undefined && categoryId !== null) {
+    const cat = await Category.findByPk(Number(categoryId), { transaction: t });
+    if (!cat) throw buildError('Categoria não encontrada.', 404);
+    if (!cat.isDefault && cat.userId !== userId) {
+      throw buildError('Categoria não pertence ao usuário.', 403);
+    }
+    if (cat.status && cat.status !== 'active') {
+      throw buildError('Categoria desativada não pode ser utilizada.', 400);
+    }
+    if (cat.type && cat.type !== 'expense') {
+      throw buildError('A categoria de pagamento de fatura deve ser do tipo expense.', 400);
+    }
+    return cat.id;
+  }
+
+  const fallbackCat = await Category.findOne({
+    where: {
+      type: 'expense',
+      [Op.or]: [{ isDefault: true }, { userId }],
+    },
+    order: [['id', 'ASC']],
+    transaction: t,
+  });
+
+  if (!fallbackCat) {
+    throw buildError('Nenhuma categoria de despesa disponível para registrar o pagamento.', 400);
+  }
+  return fallbackCat.id;
+}
+
 async function getCardInvoicesSummary(userId, cardId, query = {}) {
   const card = await CreditCard.findOne({ where: { id: cardId, userId } });
   if (!card) throw buildError('Cartão de crédito não encontrado.', 404);
@@ -43,7 +74,10 @@ async function getCardInvoicesSummary(userId, cardId, query = {}) {
   const transactions = await Transaction.findAll({
     where,
     include: [{ model: Category, as: 'category', attributes: ['id', 'name', 'color', 'icon'] }],
-    order: [['transactionDate', 'DESC'], ['id', 'DESC']],
+    order: [
+      ['transactionDate', 'DESC'],
+      ['id', 'DESC'],
+    ],
   });
 
   let openCents = 0;
@@ -89,10 +123,18 @@ async function payCardInvoice(userId, cardId, payload = {}) {
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   return sequelize.transaction(async (t) => {
-    const card = await CreditCard.findOne({ where: { id: cardId, userId }, transaction: t, lock: t.LOCK.UPDATE });
+    const card = await CreditCard.findOne({
+      where: { id: cardId, userId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
     if (!card) throw buildError('Cartão de crédito não encontrado.', 404);
 
-    const account = await Account.findOne({ where: { id: accountId, userId }, transaction: t, lock: t.LOCK.UPDATE });
+    const account = await Account.findOne({
+      where: { id: accountId, userId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
     if (!account) throw buildError('Conta de pagamento não encontrada.', 404);
 
     const pendingItems = await Transaction.findAll({
@@ -115,12 +157,7 @@ async function payCardInvoice(userId, cardId, payload = {}) {
       throw buildError('Não há valor pendente de fatura para pagar.', 400);
     }
 
-    let resolvedCategoryId = categoryId ? Number(categoryId) : null;
-    if (!resolvedCategoryId) {
-      const fallbackCat = await Category.findOne({ where: { type: 'expense' }, order: [['id', 'ASC']], transaction: t });
-      if (!fallbackCat) throw buildError('Nenhuma categoria de despesa disponível para registrar o pagamento.', 400);
-      resolvedCategoryId = fallbackCat.id;
-    }
+    const resolvedCategoryId = await resolveExpenseCategory(userId, categoryId, t);
 
     const accCents = toSignedCents(account.currentBalance);
     account.currentBalance = fromCents(accCents - payCents);

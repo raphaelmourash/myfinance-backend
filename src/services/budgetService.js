@@ -53,7 +53,7 @@ async function listBudgets(userId, query = {}) {
       where: {
         userId,
         type: 'expense',
-        status: { [Op.ne]: 'cancelled' },
+        status: 'paid',
         transactionDate: { [Op.between]: [startDate, endDate] },
       },
     }),
@@ -102,6 +102,12 @@ async function upsertBudget(userId, payload) {
   if (!category) throw buildError('Categoria não encontrada.', 404);
   if (!category.isDefault && category.userId !== userId) {
     throw buildError('Categoria não pertence ao usuário.', 403);
+  }
+  if (category.status && category.status !== 'active') {
+    throw buildError('Categoria desativada não pode receber orçamento.', 400);
+  }
+  if (category.type && category.type !== 'expense') {
+    throw buildError('Orçamento mensal só pode ser criado para categorias de despesa.', 400);
   }
 
   const [budget] = await Budget.findOrCreate({
