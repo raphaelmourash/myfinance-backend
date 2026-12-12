@@ -1,5 +1,6 @@
 ﻿const { Op } = require('sequelize');
-const { Account, CreditCard, Category, Transaction } = require('../models');
+const models = require('../models');
+const { Account, CreditCard, Category, Transaction, RecurringRule, GoalEntry } = models;
 
 function buildError(message, statusCode = 400) {
   const err = new Error(message);
@@ -57,6 +58,41 @@ async function getAccountBalance(userId, accountId) {
   };
 }
 
+async function getAccountDependencies(userId, accountId) {
+  const acc = await getAccountById(userId, accountId);
+
+  const [transactionsCount, recurringCount, goalEntriesCount] = await Promise.all([
+    Transaction.count({
+      where: {
+        userId,
+        [Op.or]: [{ accountId: acc.id }, { destinationAccountId: acc.id }],
+      },
+    }),
+    RecurringRule
+      ? RecurringRule.count({ where: { userId, accountId: acc.id } })
+      : Promise.resolve(0),
+    GoalEntry
+      ? GoalEntry.count({ where: { userId, accountId: acc.id } })
+      : Promise.resolve(0),
+  ]);
+
+  const totalDependencies = transactionsCount + recurringCount + goalEntriesCount;
+
+  return {
+    accountId: acc.id,
+    accountName: acc.name,
+    status: acc.status,
+    currentBalance: acc.currentBalance,
+    canDelete: totalDependencies === 0,
+    totalDependencies,
+    dependencies: {
+      transactionsCount,
+      recurringCount,
+      goalEntriesCount,
+    },
+  };
+}
+
 async function createAccount(userId, payload) {
   const { name, type = 'checking', initialBalance = '0.00', currency = 'BRL', status = 'active' } = payload;
   if (!name || !String(name).trim()) {
@@ -90,21 +126,21 @@ async function updateAccount(userId, accountId, payload) {
 }
 
 async function deleteAccount(userId, accountId) {
-  const acc = await getAccountById(userId, accountId);
-  const txCount = await Transaction.count({
-    where: {
-      userId,
-      [Op.or]: [{ accountId: acc.id }, { destinationAccountId: acc.id }],
-    },
-  });
+  const info = await getAccountDependencies(userId, accountId);
 
-  if (txCount > 0) {
-    throw buildError(
-      'Conta possui lançamentos vinculados e não pode ser excluída definitivamente. Desative a conta (status: "inactive").',
+  if (!info.canDelete) {
+    const err = buildError(
+      'Conta possui registros financeiros vinculados e não pode ser excluída definitivamente. Mantenha-a inativa ou reatribua os vínculos antes de excluir.',
       409
     );
+    err.details = {
+      code: 'ACCOUNT_HAS_DEPENDENCIES',
+      ...info,
+    };
+    throw err;
   }
 
+  const acc = await getAccountById(userId, accountId);
   await acc.destroy();
   return { deleted: true, id: acc.id };
 }
@@ -151,7 +187,7 @@ async function updateCreditCard(userId, cardId, payload) {
     card.closingDay = validateCardDay(payload.closingDay, 'Dia de fechamento');
   }
   if (payload.dueDay !== undefined) {
-    card.dueDay = validateCardDay(payload.dueDay, 'Dia de vencimento');
+    card.dueDay = validateCardDay(dueDay, 'Dia de vencimento');
   }
   if (payload.status !== undefined) card.status = payload.status;
   if (payload.creditLimit !== undefined) {
@@ -257,6 +293,7 @@ module.exports = {
   listAccounts,
   getAccountById,
   getAccountBalance,
+  getAccountDependencies,
   createAccount,
   updateAccount,
   deleteAccount,

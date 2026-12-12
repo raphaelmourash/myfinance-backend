@@ -14,7 +14,9 @@ function resolveUserId(req) {
 
 function handleError(res, err) {
   const status = err.statusCode || 500;
-  return res.status(status).json({ error: err.message || 'Erro interno do servidor.' });
+  const payload = { error: err.message || 'Erro interno do servidor.' };
+  if (err.details) payload.details = err.details;
+  return res.status(status).json(payload);
 }
 
 async function getAccounts(req, res) {
@@ -39,6 +41,15 @@ async function getAccountBalance(req, res) {
   try {
     const userId = resolveUserId(req);
     return res.json(await resourceService.getAccountBalance(userId, Number(req.params.id)));
+  } catch (err) {
+    return handleError(res, err);
+  }
+}
+
+async function getAccountDependencies(req, res) {
+  try {
+    const userId = resolveUserId(req);
+    return res.json(await resourceService.getAccountDependencies(userId, Number(req.params.id)));
   } catch (err) {
     return handleError(res, err);
   }
@@ -156,6 +167,7 @@ module.exports = {
   getAccounts,
   getAccount,
   getAccountBalance,
+  getAccountDependencies,
   postAccount,
   patchAccount,
   deleteAccount,
